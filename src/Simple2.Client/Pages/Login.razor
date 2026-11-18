@@ -1,0 +1,170 @@
+@page "/login"
+@implements IDisposable
+@inject SessionState Session
+@inject Simple2Api Api
+@inject NavigationManager Navigation
+
+<PageTitle>Account · Simple2</PageTitle>
+<section class="account-page page-card">
+    @if (Session.PrivateViewSuspended)
+    {
+        <p class="eyebrow">SESSION</p>
+        <h1>Log out could not be completed</h1>
+        <p>Your private workspace has been hidden, but your server session may still be active. Retry to finish logging out.</p>
+        <ErrorNotice Error="Session.LogoutError" RetryReady="RefreshView" />
+        <button class="primary" disabled="@(Session.SigningOut || Session.LogoutError?.IsCoolingDown == true)" @onclick="RetryLogout">@(Session.SigningOut ? "Logging out…" : "Retry log out")</button>
+    }
+    else if (Session.AccessUncertain)
+    {
+        <h1>Check your access</h1>
+        <p>We could not confirm your current access. Your private workspace is hidden until this check succeeds.</p>
+        <ErrorNotice Error="error" RetryReady="RefreshView" />
+        <button class="primary" disabled="@(busy || error?.IsCoolingDown == true)" @onclick="CheckAccess">@(busy ? "Checking…" : "Check access again")</button>
+    }
+    else if (Session.CanChat)
+    {
+        <h1>You’re signed in</h1>
+        <RedirectTo Href="/chat" />
+    }
+    else if (Session.User is { } user)
+    {
+        <p class="eyebrow">YOUR ACCOUNT</p>
+        @if (user.Access == AccessState.VerificationRequired)
+        {
+            <h1>Check your email</h1>
+            <p>Confirm the email sent to <strong>@user.Email</strong>. Email confirmation and administrator approval are both required before chat.</p>
+            <ErrorNotice Error="error" RetryReady="RefreshView" />
+            @if (notice is not null) { <p class="success-notice" role="status">@notice</p> }
+            <div class="actions">
+                <button class="primary" disabled="@(busy || error?.IsCoolingDown == true)" @onclick="Resend">@(busy ? "Please wait…" : "Resend verification email")</button>
+                <button disabled="@(busy || error?.IsCoolingDown == true)" @onclick="CheckAccess">Check status again</button>
+            </div>
+        }
+        else
+        {
+            <h1>Waiting for approval</h1>
+            <p>Your email is verified. An administrator must approve access for <strong>@user.Email</strong> before you can use chat.</p>
+            <ErrorNotice Error="error" RetryReady="RefreshView" />
+            <button class="primary" disabled="@(busy || error?.IsCoolingDown == true)" @onclick="CheckAccess">@(busy ? "Checking…" : "Check access again")</button>
+        }
+        <p class="muted">Using a different account? <button class="text-button" disabled="@(busy || Session.SigningOut)" @onclick="RetryLogout">Log out / switch account</button></p>
+    }
+    else
+    {
+        <p class="eyebrow">WELCOME TO SIMPLE2</p>
+        <h1>@(registering ? "Create an account" : "Sign in to your knowledge")</h1>
+        <p class="muted">Ask questions, check the sources, and pick up where you left off.</p>
+        @if (registering)
+        {
+            <p class="info-notice">You’ll need to confirm your email and receive administrator approval before chat. Creating an account does not grant access.</p>
+        }
+        <ErrorNotice Error="error" RetryReady="RefreshView" />
+        @if (notice is not null) { <p class="success-notice" role="status">@notice</p> }
+        <form @onsubmit="Submit" @onsubmit:preventDefault novalidate aria-busy="@(busy ? "true" : "false")">
+            <div class="field">
+                <label for="account-email">Email</label>
+                <input id="account-email" name="email" type="email" autocomplete="username" maxlength="@PublicLimits.MaximumEmailLength" @bind="email" @bind:event="oninput" disabled="@busy" required />
+            </div>
+            <div class="field">
+                <label for="account-password">Password</label>
+                <input id="account-password" name="password" type="password" autocomplete="@(registering ? "new-password" : "current-password")" maxlength="@PublicLimits.MaximumPasswordLength" aria-describedby="@(registering ? "password-policy" : null)" @bind="password" @bind:event="oninput" disabled="@busy" required />
+                @if (registering) { <p id="password-policy" class="field-hint">@PublicLimits.MinimumPasswordLength–@PublicLimits.MaximumPasswordLength characters, with uppercase, lowercase, a number, and a symbol.</p> }
+            </div>
+            <button class="primary full-width" type="submit" disabled="@(busy || error?.IsCoolingDown == true)">@(busy ? "Please wait…" : registering ? "Create account" : "Sign in")</button>
+        </form>
+        <div class="account-options">
+            <p>@(registering ? "Already have an account?" : "New here?") <button class="text-button" disabled="@busy" @onclick="SwitchMode">@(registering ? "Sign in" : "Create account")</button></p>
+            <button class="text-button" disabled="@(busy || error?.IsCoolingDown == true)" @onclick="Resend">Resend verification email</button>
+        </div>
+    }
+    @if (busy) { <p class="sr-only" role="status">Your request is in progress.</p> }
+</section>
+
+@code {
+    private const string GenericInstructions = "If this address can receive confirmation, check your email for instructions. Email confirmation and administrator approval are required before chat.";
+    private readonly CancellationTokenSource lifetime = new();
+    private bool registering, busy;
+    private string email = "", password = "";
+    private string? notice;
+    private ApiException? error;
+
+    protected override void OnInitialized() => Session.Changed += SessionChanged;
+    private void RefreshView() => _ = InvokeAsync(StateHasChanged);
+    private void SessionChanged() { password = ""; RefreshView(); }
+    private void SwitchMode()
+    {
+        if (busy) return;
+        registering = !registering;
+        password = "";
+        error = null;
+        notice = null;
+    }
+    private async Task Submit()
+    {
+        if (busy || error?.IsCoolingDown == true) return;
+        error = InputValidation.Credentials(email, password, registering);
+        notice = null;
+        if (error is not null) { password = ""; return; }
+        busy = true;
+        try
+        {
+            if (registering)
+            {
+                await Api.RegisterAsync(new CredentialsRequest(email.Trim(), password), lifetime.Token);
+                notice = GenericInstructions;
+            }
+            else
+            {
+                await Session.SignInAsync(email.Trim(), password, lifetime.Token);
+                if (Session.CanChat) Navigation.NavigateTo("/chat", replace: true);
+            }
+        }
+        catch (ApiException failure) { if (!lifetime.IsCancellationRequested) error = failure; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { password = ""; busy = false; }
+    }
+    private async Task Resend()
+    {
+        if (busy || error?.IsCoolingDown == true) return;
+        var target = Session.User?.Email ?? email.Trim();
+        error = InputValidation.Email(target);
+        notice = null;
+        password = "";
+        if (error is not null) return;
+        busy = true;
+        try
+        {
+            await Api.ResendAsync(target, lifetime.Token);
+            notice = GenericInstructions;
+        }
+        catch (ApiException failure) { if (!lifetime.IsCancellationRequested) error = failure; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    private async Task CheckAccess()
+    {
+        if (busy || error?.IsCoolingDown == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await Session.RefreshAsync(lifetime.Token);
+            if (Session.CanChat) Navigation.NavigateTo("/chat", replace: true);
+        }
+        catch (ApiException failure) { if (!lifetime.IsCancellationRequested) error = failure; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+    private async Task RetryLogout()
+    {
+        await Session.SignOutAsync();
+        Navigation.NavigateTo("/login", replace: true);
+    }
+    public void Dispose()
+    {
+        Session.Changed -= SessionChanged;
+        password = "";
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

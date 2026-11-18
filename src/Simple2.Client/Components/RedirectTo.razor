@@ -1,0 +1,9 @@
+@inject NavigationManager Navigation
+<p role="status" class="muted">Opening the next page…</p>
+@code {
+    [Parameter, EditorRequired] public string Href { get; set; } = "/login";
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) Navigation.NavigateTo(Href, replace: true);
+    }
+}

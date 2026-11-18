@@ -1,0 +1,235 @@
+@page "/chat"
+@page "/chat/{Id:guid}"
+@implements IDisposable
+@inject SessionState Session
+@inject ChatState State
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>Chat · Simple2</PageTitle>
+@if (checking || Session.RecheckingAccess)
+{
+    <section class="page-card"><h1>Chat</h1><p role="status">Checking access…</p></section>
+}
+else if (entryError is { } error)
+{
+    <section class="page-card"><h1>Chat is unavailable</h1><ErrorNotice Error="error" RetryReady="RefreshView" /><button disabled="@error.IsCoolingDown" @onclick="() => EnterAsync()">Try again</button></section>
+}
+else if (!Session.CanChat)
+{
+    <RedirectTo Href="/login" />
+}
+else
+{
+    <div class="chat-layout">
+        <aside class="history-panel" aria-label="Saved conversations">
+            <div class="history-heading"><strong>YOUR CONVERSATIONS</strong><button class="history-toggle" @ref="historyToggle" aria-expanded="@(historyOpen ? "true" : "false")" aria-controls="history-content" @onclick="() => historyOpen = !historyOpen">@(historyOpen ? "Hide history" : "Show history")</button></div>
+            <div id="history-content" class="history-content @(historyOpen ? "is-open" : "")" @onkeydown="HistoryKey">
+                <button class="primary full-width" disabled="@State.Sending" @onclick='() => Navigation.NavigateTo("/chat")'>+ New chat</button>
+                <p class="field-hint">New chat leaves saved conversations intact.</p>
+                <ErrorNotice Error="State.ListError" RetryReady="RefreshView" />
+                @if (State.ListError is not null)
+                {
+                    <button disabled="@(State.LoadingList || State.ListError.IsCoolingDown)" @onclick="() => State.LoadConversationsAsync(true)">Retry history</button>
+                }
+                @if (State.LoadingList && State.Conversations.Count == 0) { <p role="status" class="muted">Loading saved chats…</p> }
+                else if (State.Conversations.Count == 0 && State.ListError is null) { <p class="empty-state">No saved conversations yet. Send your first question to start one.</p> }
+                <ul class="conversation-list">
+                    @foreach (var conversation in State.Conversations)
+                    {
+                        <li @key="conversation.Id">
+                            <div class="conversation-row">
+                                <NavLink href="@($"/chat/{conversation.Id:D}")" @onclick="CloseHistory">
+                                    <strong>@conversation.Title</strong>
+                                    <time datetime="@conversation.UpdatedAt.ToString("O")">@conversation.UpdatedAt.ToLocalTime().ToString("MMM d, yyyy · HH:mm")</time>
+                                </NavLink>
+                                <button id="@($"delete-chat-{conversation.Id:N}")" class="quiet small" aria-label="Delete conversation: @conversation.Title" disabled="@(State.Sending || State.Deleting)" @onclick="() => State.DeleteTarget = conversation.Id">Delete</button>
+                            </div>
+                            @if (State.DeleteTarget == conversation.Id)
+                            {
+                                <InlineConfirmation Title="Delete this conversation?" ConfirmText="Delete conversation" Busy="State.Deleting" ReturnFocusId="@($"delete-chat-{conversation.Id:N}")" OnCancel="() => State.DeleteTarget = null" OnConfirm="() => State.DeleteConversationAsync(conversation.Id)">
+                                    <p>This permanently deletes this conversation and its saved messages. It does not delete indexed documents.</p>
+                                </InlineConfirmation>
+                            }
+                        </li>
+                    }
+                </ul>
+                @if (State.HasMoreConversations)
+                {
+                    <button class="full-width" disabled="@(State.LoadingList || State.ListError?.IsCoolingDown == true)" @onclick="() => State.LoadConversationsAsync()">@(State.LoadingList ? "Loading…" : "Load more conversations")</button>
+                }
+            </div>
+        </aside>
+        <section class="chat-panel" aria-label="Chat workspace">
+            <header class="chat-heading"><div><p class="eyebrow">YOUR KNOWLEDGE, IN CONTEXT</p><h1>@(State.Conversation?.Title ?? (Id is null ? "What would you like to know?" : "Saved conversation"))</h1></div>
+                @if (State.Conversation is not null)
+                {
+                    <button class="quiet" disabled="@(State.LoadingMessages || State.Sending || State.CheckingSaved)" @onclick="State.ReloadAsync">Reload messages</button>
+                }
+            </header>
+            <div class="message-scroll" @ref="thread" role="region" aria-label="Conversation messages" tabindex="0">
+                <ErrorNotice Error="State.MessageError" RetryReady="RefreshView" />
+                @if (State.NotFound)
+                {
+                    <p>No conversation is available at this address.</p><a class="button" href="/chat">Start a new chat</a>
+                }
+                else if (State.LoadingMessages && State.Messages.Count == 0) { <p role="status" class="empty-state">Loading saved messages…</p> }
+                else
+                {
+                    @if (State.MessageError is not null)
+                    {
+                        <button disabled="@(State.LoadingMessages || State.MessageError.IsCoolingDown)" @onclick="State.ReloadAsync">Retry messages</button>
+                    }
+                    @if (State.HasEarlier)
+                    {
+                        <button class="earlier-button" disabled="@(State.LoadingEarlier || State.Sending || State.CheckingSaved || State.MessageError?.IsCoolingDown == true)" @onclick="LoadEarlier">@(State.LoadingEarlier ? "Loading earlier messages…" : "Load earlier messages")</button>
+                    }
+                    @if (State.Messages.Count == 0 && !State.LoadingMessages && State.MessageError is null)
+                    {
+                        <div class="chat-welcome"><span class="welcome-symbol" aria-hidden="true">S<span>2</span></span><h2>A clear answer starts with a question.</h2><p>Ask about the shared documents. Answers are saved in your private history, with sources you can open and check.</p><p class="muted">If the knowledge base is empty, an administrator needs to add documents.</p></div>
+                    }
+                    <div class="message-thread" aria-label="Saved messages">
+                        @foreach (var message in State.Messages)
+                        {
+                            <MessageBubble Message="message" @key="message.Id" />
+                        }
+                    </div>
+                }
+            </div>
+            @if (!State.NotFound)
+            {
+                <div class="composer-area">
+                    @if (State.Notice is not null) { <p class="status-line" role="status">@State.Notice</p> }
+                    <ErrorNotice Error="State.SendError" RetryReady="RefreshView" />
+                    @if (State.Pending is { } pending && !State.Sending)
+                    {
+                        <div class="info-notice">
+                            <p>@(pending.Conflict ? "This request ID belongs to a conflicting saved question. Reconcile it before sending anything new." : pending.Uncertain ? "The last send may already be saved. Your question and request ID have been kept for a safe retry." : "Another operation was busy. Wait, then retry this same question.")</p>
+                            <button disabled="@(State.CheckingSaved || State.SendError?.IsCoolingDown == true)" @onclick="State.CheckSavedAsync">@(State.CheckingSaved ? "Checking saved messages…" : "Check saved messages")</button>
+                            @if (pending is { Conflict: true, ConflictReviewed: true })
+                            {
+                                <button @onclick="State.ReleaseConflictedDraft">Use draft as a new question</button>
+                            }
+                        </div>
+                    }
+                    @if (State.RequiresReload && State.Pending is null)
+                    {
+                        <p class="info-notice">Reload saved messages before sending another question. Your draft is preserved. <button disabled="@State.LoadingMessages" @onclick="State.ReloadAsync">Reload now</button></p>
+                    }
+                    @if (State.Sending) { <p class="thinking" role="status"><span class="spinner" aria-hidden="true"></span> Thinking… Your question will appear as saved only after the answer is committed.</p> }
+                    <form class="composer" @onsubmit="Send" @onsubmit:preventDefault aria-busy="@(State.Sending ? "true" : "false")">
+                        <label for="question">Ask about the documents</label>
+                        <textarea id="question" name="question" data-chat-composer rows="3" maxlength="@PublicLimits.MaximumQuestionCharacters" @bind="State.Draft" @bind:event="oninput" readonly="@(State.Pending is not null)" disabled="@(State.Sending || State.LoadingMessages || State.CheckingSaved)" aria-describedby="question-help" placeholder="What would you like to understand?"></textarea>
+                        <div class="composer-actions"><span id="question-help" class="field-hint">@State.Draft.Length.ToString("N0") / @PublicLimits.MaximumQuestionCharacters.ToString("N0") · Ctrl/Cmd + Enter to send</span>
+                            <button class="primary" type="submit" disabled="@(State.Sending || State.CheckingSaved || State.LoadingMessages || State.LoadingEarlier || State.Pending?.Conflict == true || State.RequiresReload && State.Pending is null || string.IsNullOrWhiteSpace(State.Draft) || State.SendError?.IsCoolingDown == true)">@(State.Sending ? "Thinking…" : State.Pending is not null ? "Retry same question" : "Send question")</button>
+                        </div>
+                    </form>
+                    <p class="privacy-note">Chat is saved on this server. Questions, recent context, and document passages are sent to OpenRouter. Deleting an indexed document does not remove excerpts from saved answers.</p>
+                </div>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? entryCancellation;
+    private int entryVersion, lastMessageCount;
+    private bool checking = true, historyOpen, scrollBottom, preservingScroll, disposed;
+    private double[]? restoreScroll;
+    private ApiException? entryError;
+    private ElementReference thread, historyToggle;
+    protected override void OnInitialized()
+    {
+        Session.Changed += SessionChanged;
+        State.Changed += StateChanged;
+        State.NavigateRequested += Navigate;
+    }
+    protected override Task OnParametersSetAsync() => EnterAsync();
+    private async Task EnterAsync(bool refresh = true)
+    {
+        entryCancellation?.Cancel();
+        entryCancellation?.Dispose();
+        entryCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var token = entryCancellation.Token;
+        var version = ++entryVersion;
+        checking = !State.IsRoute(Id);
+        entryError = null;
+        try
+        {
+            if (refresh) await Session.RefreshAsync(token);
+            if (token.IsCancellationRequested || version != entryVersion) return;
+            checking = false;
+            if (Session.CanChat) await State.OpenAsync(Id);
+            else State.Deactivate();
+            scrollBottom = true;
+        }
+        catch (ApiException error) { if (!token.IsCancellationRequested) entryError = error; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { if (version == entryVersion) checking = false; }
+    }
+    private void RefreshView() { if (!disposed) _ = InvokeAsync(StateHasChanged); }
+    private void SessionChanged()
+    {
+        if (Session.CanChat && !checking && !State.IsRoute(Id)) _ = InvokeAsync(() => EnterAsync(false));
+        RefreshView();
+    }
+    private void StateChanged()
+    {
+        if (!preservingScroll && State.Messages.Count > lastMessageCount) scrollBottom = true;
+        lastMessageCount = State.Messages.Count;
+        RefreshView();
+    }
+    private void Navigate(string path, bool replace) => Navigation.NavigateTo(path, replace: replace);
+    private void CloseHistory() => historyOpen = false;
+    private async Task HistoryKey(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape") return;
+        historyOpen = false;
+        await historyToggle.FocusAsync();
+    }
+    private async Task Send() { await State.SendAsync(); scrollBottom = true; }
+    private async Task LoadEarlier()
+    {
+        preservingScroll = true;
+        try
+        {
+            var snapshot = await JS.InvokeAsync<double[]>("simple2.captureScroll", thread);
+            await State.LoadEarlierAsync();
+            restoreScroll = snapshot;
+        }
+        finally { preservingScroll = false; }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (checking || !Session.CanChat || disposed) return;
+        try
+        {
+            if (restoreScroll is { Length: 2 } snapshot)
+            {
+                restoreScroll = null;
+                scrollBottom = false;
+                await JS.InvokeVoidAsync("simple2.restoreScroll", thread, snapshot[0], snapshot[1]);
+            }
+            else if (scrollBottom)
+            {
+                scrollBottom = false;
+                await JS.InvokeVoidAsync("simple2.scrollToEnd", thread);
+            }
+        }
+        catch (JSException) { /* Layout helpers cannot change persisted chat state. */ }
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        Session.Changed -= SessionChanged;
+        State.Changed -= StateChanged;
+        State.NavigateRequested -= Navigate;
+        lifetime.Cancel();
+        lifetime.Dispose();
+        entryCancellation?.Cancel();
+        entryCancellation?.Dispose();
+        State.Deactivate();
+    }
+}

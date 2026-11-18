@@ -1,0 +1,160 @@
+@implements IDisposable
+@inject Simple2Api Api
+@inject SessionState Session
+@inject IJSRuntime JS
+
+<div class="admin-grid">
+    <section class="page-card">
+        <h2>Grant email access</h2>
+        <p>An email grant is not an account. An unregistered address can be granted access; this does not create a user or send a password.</p>
+        <form @onsubmit="Submit" @onsubmit:preventDefault novalidate aria-busy="@(saving ? "true" : "false")">
+            <div class="field"><label for="grant-email">Email</label><input id="grant-email" type="email" name="email" autocomplete="email" maxlength="@PublicLimits.MaximumEmailLength" @bind="email" @bind:event="oninput" disabled="@saving" required /></div>
+            <div class="field"><label for="grant-role">Access level</label><select id="grant-role" @bind="role" disabled="@saving"><option value="Regular">Regular — Chat</option><option value="Admin">Admin — Chat + management</option></select></div>
+            <p class="field-hint">Admin includes both chat and management. Saving Regular removes Admin tools if this address is currently an Admin.</p>
+            @if (role == Role.Regular && IsSelf(email)) { <p class="info-notice">You cannot demote your own access.</p> }
+            <button id="save-grant" class="primary" type="submit" disabled="@(saving || mutationError?.IsCoolingDown == true || role == Role.Regular && IsSelf(email))">@(saving ? "Saving…" : "Save email access")</button>
+        </form>
+        <p class="field-hint">Verified, approved users gain access on their next check or request. Revocation takes effect on their next protected request.</p>
+        <p class="field-hint">Server default lists are initial seeds only. Changes here persist across restarts.</p>
+    </section>
+    <section class="page-card">
+        <div class="section-heading"><h2 id="access-title" tabindex="-1">Email access</h2><button class="quiet" disabled="@(loading || saving || listError?.IsCoolingDown == true)" @onclick="() => LoadAsync(true)">Refresh list</button></div>
+        @if (notice is not null) { <p class="success-notice" role="status">@notice</p> }
+        <ErrorNotice Error="mutationError" RetryReady="RefreshView" />
+        @if (pending is { } change)
+        {
+            <InlineConfirmation Title="@(change.Remove ? "Remove all access?" : "Make this email Regular?")" ConfirmText="@(change.Remove ? "Remove access" : "Make Regular")" Busy="saving" ReturnFocusId="@change.FocusId" OnCancel="() => pending = null" OnConfirm="() => Execute(change)">
+                <p><strong>@change.Email</strong></p>
+                @if (change.Remove) { <p>Removes both chat and Admin rights. The account and saved history are retained, not deleted.</p> }
+                else { <p>Keeps chat and saved-history access, but removes all management rights.</p> }
+            </InlineConfirmation>
+        }
+        <ErrorNotice Error="listError" RetryReady="RefreshView" />
+        @if (listError is not null) { <button disabled="@(loading || listError.IsCoolingDown)" @onclick="() => LoadAsync(true)">Retry email access</button> }
+        @if (loading && grants.Count == 0) { <p class="empty-state" role="status">Loading email access…</p> }
+        else if (grants.Count == 0 && listError is null) { <p class="empty-state">No email grants to display.</p> }
+        <ul class="record-list">
+            @foreach (var grant in grants)
+            {
+                <li @key="grant.Id">
+                    <div class="record-heading"><strong>@grant.Email</strong><span class="badge">@grant.Role</span></div>
+                    <p class="record-meta">@(grant.Registered ? "Registered account" : "Not registered — grant only") · @(grant.EmailConfirmed ? "Email confirmed" : grant.Registered ? "Email not confirmed" : "No account to confirm")</p>
+                    @if (IsSelf(grant.Email)) { <p class="field-hint">Your access — self-removal and self-demotion are disabled.</p> }
+                    <div class="actions">
+                        @if (grant.Role == Role.Regular)
+                        {
+                            <button class="small" disabled="@(saving || mutationError?.IsCoolingDown == true)" @onclick="() => Execute(new AccessChange(grant.Id, grant.Email, Role.Admin, false, null))" aria-label="Make Admin: @grant.Email">Make Admin</button>
+                        }
+                        else
+                        {
+                            <button id="@($"demote-{grant.Id:N}")" class="small" disabled="@(saving || IsSelf(grant.Email) || mutationError?.IsCoolingDown == true)" @onclick='() => StageRegular(grant.Email, grant.Id, $"demote-{grant.Id:N}")' aria-label="Make Regular: @grant.Email">Make Regular</button>
+                        }
+                        <button id="@($"revoke-{grant.Id:N}")" class="small danger-text" disabled="@(saving || IsSelf(grant.Email) || mutationError?.IsCoolingDown == true)" @onclick='() => pending = new AccessChange(grant.Id, grant.Email, grant.Role, true, $"revoke-{grant.Id:N}")' aria-label="Remove access: @grant.Email">Remove access</button>
+                    </div>
+                </li>
+            }
+        </ul>
+        @if (offset < total) { <button disabled="@(loading || saving || listError?.IsCoolingDown == true)" @onclick="() => LoadAsync()">@(loading ? "Loading…" : "Load more email grants")</button> }
+    </section>
+</div>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly List<AccessGrantDto> grants = [];
+    private long privacyVersion;
+    private bool loading, saving;
+    private bool Current => !lifetime.IsCancellationRequested && Session.IsAdmin && Session.PrivacyVersion == privacyVersion;
+    private string email = "";
+    private Role role = Role.Regular;
+    private string? notice;
+    private int offset, total;
+    private ApiException? listError, mutationError;
+    private AccessChange? pending;
+    protected override async Task OnInitializedAsync()
+    {
+        privacyVersion = Session.PrivacyVersion;
+        if (Session.IsAdmin) await LoadAsync(true);
+    }
+    private void RefreshView() { if (Current) _ = InvokeAsync(StateHasChanged); }
+    private bool IsSelf(string candidate) => string.Equals(candidate.Trim(), Session.User?.Email.Trim(), StringComparison.OrdinalIgnoreCase);
+    private async Task LoadAsync(bool reset = false)
+    {
+        if (!Current || loading || listError?.IsCoolingDown == true) return;
+        loading = true;
+        listError = null;
+        try
+        {
+            var page = await Api.AccessGrantsAsync(reset ? 0 : offset, lifetime.Token);
+            if (!Current) return;
+            if (reset) grants.Clear();
+            foreach (var item in page.Items)
+            {
+                grants.RemoveAll(x => x.Id == item.Id || string.Equals(x.Email, item.Email, StringComparison.OrdinalIgnoreCase));
+                grants.Add(item);
+            }
+            offset = page.Offset + page.Items.Count;
+            total = page.Total;
+        }
+        catch (ApiException error) { if (Current) listError = error; }
+        catch (OperationCanceledException) { }
+        finally { if (Current) loading = false; }
+    }
+    private async Task Submit()
+    {
+        if (!Current || saving || mutationError?.IsCoolingDown == true) return;
+        mutationError = InputValidation.Email(email);
+        notice = null;
+        if (mutationError is not null) return;
+        if (role == Role.Regular) StageRegular(email.Trim(), null, "save-grant");
+        else await Execute(new AccessChange(null, email.Trim(), role, false, "save-grant"));
+    }
+    private void StageRegular(string target, Guid? id, string focusId)
+    {
+        if (saving || IsSelf(target)) return;
+        mutationError = null;
+        pending = new AccessChange(id, target, Role.Regular, false, focusId);
+    }
+    private async Task Execute(AccessChange change)
+    {
+        if (!Current || saving || mutationError?.IsCoolingDown == true) return;
+        if ((change.Remove || change.Role == Role.Regular) && IsSelf(change.Email))
+        {
+            mutationError = new ApiException("You cannot remove or demote your own access.", "admin_safety", 409);
+            return;
+        }
+        saving = true;
+        mutationError = null;
+        notice = null;
+        try
+        {
+            if (change.Remove)
+            {
+                await Api.DeleteAccessAsync(change.Id!.Value, lifetime.Token);
+                if (!Current) return;
+                notice = "Chat and Admin access removed. The account and history are retained.";
+            }
+            else
+            {
+                var result = await Api.PutAccessAsync(new PutAccessGrantRequest(change.Email, change.Role), lifetime.Token);
+                if (!Current) return;
+                notice = result.Role == Role.Admin ? $"{result.Email} now has Chat and Admin access." : $"{result.Email} now has Regular (chat-only) access.";
+            }
+            pending = null;
+            if (change.FocusId == "save-grant") email = "";
+            await LoadAsync(true);
+            if (Current) await JS.InvokeVoidAsync("simple2.focusById", "access-title");
+        }
+        catch (ApiException error) { if (Current) mutationError = error; }
+        catch (OperationCanceledException) { }
+        finally { if (Current) saving = false; }
+    }
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+        grants.Clear();
+        email = "";
+        pending = null;
+    }
+    private sealed record AccessChange(Guid? Id, string Email, Role Role, bool Remove, string? FocusId);
+}

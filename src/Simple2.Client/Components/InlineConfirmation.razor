@@ -1,0 +1,30 @@
+@inject IJSRuntime JS
+<section class="confirmation" role="group" aria-label="@Title" @onkeydown="HandleKey">
+    <strong>@Title</strong>
+    <div>@ChildContent</div>
+    <div class="actions">
+        <button @ref="cancelButton" disabled="@Busy" @onclick="Cancel">Cancel</button>
+        <button class="danger" disabled="@Busy" @onclick="OnConfirm">@(Busy ? "Working…" : ConfirmText)</button>
+    </div>
+</section>
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "Confirm this change";
+    [Parameter] public string ConfirmText { get; set; } = "Confirm";
+    [Parameter] public string? ReturnFocusId { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    private ElementReference cancelButton;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await cancelButton.FocusAsync();
+    }
+    private async Task Cancel()
+    {
+        if (Busy) return;
+        await OnCancel.InvokeAsync();
+        if (ReturnFocusId is not null) await JS.InvokeVoidAsync("simple2.focusById", ReturnFocusId);
+    }
+    private Task HandleKey(KeyboardEventArgs e) => e.Key == "Escape" ? Cancel() : Task.CompletedTask;
+}

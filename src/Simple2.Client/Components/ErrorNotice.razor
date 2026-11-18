@@ -1,0 +1,48 @@
+@implements IDisposable
+@if (Error is { } error)
+{
+    <div class="error-notice" role="alert">
+        <p>@error.Message</p>
+        @if (error.FieldErrors.Count > 0)
+        {
+            <ul>@foreach (var field in error.FieldErrors) { @foreach (var message in field.Value) { <li>@message</li> } }</ul>
+        }
+        @if (error.Code == "admin_safety")
+        {
+            <p>Keep another registered, verified Admin. You cannot remove or demote your own access.</p>
+        }
+        @if (error.Code == "embedding_model_mismatch")
+        {
+            <p>An administrator must delete and re-upload the incompatible documents to reindex them.</p>
+        }
+        @if (error.RetryAt is { } retryAt && error.IsCoolingDown)
+        {
+            <p>Too many requests. Try again after @retryAt.ToLocalTime().ToString("T"). No automatic retry will be sent.</p>
+        }
+    </div>
+}
+@code {
+    [Parameter] public ApiException? Error { get; set; }
+    [Parameter] public EventCallback RetryReady { get; set; }
+    private ApiException? scheduled;
+    private CancellationTokenSource? delay;
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(scheduled, Error)) return;
+        scheduled = Error;
+        delay?.Cancel();
+        delay?.Dispose();
+        delay = new();
+        if (Error?.RetryAt is { } at && at > DateTimeOffset.UtcNow) _ = WaitAsync(at, delay.Token);
+    }
+    private async Task WaitAsync(DateTimeOffset at, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(at - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(50), ct);
+            await InvokeAsync(async () => { StateHasChanged(); await RetryReady.InvokeAsync(); });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+    public void Dispose() { delay?.Cancel(); delay?.Dispose(); }
+}

@@ -1,0 +1,68 @@
+@page "/admin"
+@implements IDisposable
+@inject SessionState Session
+
+<PageTitle>Admin · Simple2</PageTitle>
+<section class="admin-page">
+    <header class="page-heading"><p class="eyebrow">WORKSPACE MANAGEMENT</p><h1>Admin</h1><p class="muted">Manage the knowledge base and who can use it.</p></header>
+    @if (checking || Session.RecheckingAccess) { <p role="status">Checking administrator access…</p> }
+    else if (entryError is { } error)
+    {
+        <ErrorNotice Error="error" RetryReady="RefreshView" /><button disabled="@error.IsCoolingDown" @onclick="CheckAccess">Try again</button>
+    }
+    else if (!Session.CanChat) { <RedirectTo Href="/login" /> }
+    else if (!Session.IsAdmin)
+    {
+        <div class="page-card"><h2>Administrator access required</h2><p>Your account can use Chat, but cannot manage documents or email access.</p><a class="button primary" href="/chat">Return to Chat</a></div>
+    }
+    else
+    {
+        <div class="tabs" role="tablist" aria-label="Admin tools">
+            <button id="documents-tab" @ref="documentsTab" role="tab" aria-selected="@(selectedTab == "documents" ? "true" : "false")" aria-controls="documents-panel" tabindex="@(selectedTab == "documents" ? 0 : -1)" @onclick='() => selectedTab = "documents"' @onkeydown="TabKey">Documents</button>
+            <button id="access-tab" @ref="accessTab" role="tab" aria-selected="@(selectedTab == "access" ? "true" : "false")" aria-controls="access-panel" tabindex="@(selectedTab == "access" ? 0 : -1)" @onclick='() => selectedTab = "access"' @onkeydown="TabKey">Email access</button>
+        </div>
+        @if (selectedTab == "documents")
+        {
+            <div id="documents-panel" role="tabpanel" aria-labelledby="documents-tab"><DocumentsPanel @key="Session.PrivacyVersion" /></div>
+        }
+        else
+        {
+            <div id="access-panel" role="tabpanel" aria-labelledby="access-tab"><AccessPanel @key="Session.PrivacyVersion" /></div>
+        }
+    }
+</section>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private bool checking = true;
+    private string selectedTab = "documents";
+    private ApiException? entryError;
+    private ElementReference documentsTab, accessTab;
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += RefreshView;
+        await CheckAccess();
+    }
+    private async Task CheckAccess()
+    {
+        checking = true;
+        entryError = null;
+        try { await Session.RefreshAsync(lifetime.Token); }
+        catch (ApiException error) { if (!lifetime.IsCancellationRequested) entryError = error; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { checking = false; }
+    }
+    private void RefreshView() { if (!lifetime.IsCancellationRequested) _ = InvokeAsync(StateHasChanged); }
+    private async Task TabKey(KeyboardEventArgs e)
+    {
+        if (e.Key is not ("ArrowLeft" or "ArrowRight" or "Home" or "End")) return;
+        selectedTab = e.Key == "Home" ? "documents" : e.Key == "End" ? "access" : selectedTab == "documents" ? "access" : "documents";
+        await (selectedTab == "documents" ? documentsTab : accessTab).FocusAsync();
+    }
+    public void Dispose()
+    {
+        Session.Changed -= RefreshView;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

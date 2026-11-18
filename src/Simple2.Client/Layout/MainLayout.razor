@@ -1,0 +1,44 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject SessionState Session
+@inject NavigationManager Navigation
+
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="app-shell">
+    <header class="app-header">
+        <a class="brand" href="/">Simple2<span>knowledge, with sources</span></a>
+        @if (Session.CanChat)
+        {
+            <nav aria-label="Main navigation">
+                <NavLink href="/chat" Match="NavLinkMatch.Prefix">Chat</NavLink>
+                @if (Session.IsAdmin) { <NavLink href="/admin">Admin</NavLink> }
+            </nav>
+        }
+        @if (Session.User is { } user)
+        {
+            <div class="account"><span class="account-email" title="@user.Email">@user.Email</span>
+                <button class="quiet" disabled="@(Session.SigningOut || Session.LogoutError?.IsCoolingDown == true)" @onclick="Logout">@(Session.SigningOut ? "Logging out…" : "Log out")</button>
+            </div>
+        }
+    </header>
+    @if (Session.SecurityError is { } securityError)
+    {
+        <div class="security-notice">
+            <ErrorNotice Error="securityError" RetryReady="RefreshView" />
+            <button disabled="@securityError.IsCoolingDown" @onclick="() => Session.RefreshSecurityTokenAsync()">Refresh security token</button>
+        </div>
+    }
+    <main id="main-content" tabindex="-1">@Body</main>
+    <footer class="app-footer">Simple2 · Answers grounded in your shared knowledge base. Check sources for important details.</footer>
+</div>
+
+@code {
+    protected override void OnInitialized() => Session.Changed += RefreshView;
+    private void RefreshView() => _ = InvokeAsync(StateHasChanged);
+    private async Task Logout()
+    {
+        await Session.SignOutAsync();
+        Navigation.NavigateTo("/login", replace: true);
+    }
+    public void Dispose() => Session.Changed -= RefreshView;
+}

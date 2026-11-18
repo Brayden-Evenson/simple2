@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Simple2.Client/Simple2.Client.csproj" />
     <Project Path="src/Simple2.Contracts/Simple2.Contracts.csproj" />
     <Project Path="src/Simple2.Server/Simple2.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Simple2.Client.Tests/Simple2.Client.Tests.csproj" />
     <Project Path="tests/Simple2.Server.Tests/Simple2.Server.Tests.csproj" />
   </Folder>
 </Solution>

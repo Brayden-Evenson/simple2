@@ -1,0 +1,43 @@
+@implements IDisposable
+@inject SessionState Session
+
+@if (!Session.Initialized)
+{
+    <main class="startup" id="main-content">
+        <a class="brand" href="/">Simple2<span>knowledge, with sources</span></a>
+        <h1>Opening your workspace</h1>
+        @if (Session.StartupError is { } error)
+        {
+            <ErrorNotice Error="error" RetryReady="RefreshView" />
+            <button class="primary" disabled="@(Session.Discovering || error.IsCoolingDown)" @onclick="Session.InitializeAsync">Try again</button>
+        }
+        else
+        {
+            <p role="status" class="muted"><span class="spinner" aria-hidden="true"></span> Checking your session…</p>
+        }
+    </main>
+}
+else
+{
+    <Router AppAssembly="@typeof(App).Assembly">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+        <NotFound>
+            <LayoutView Layout="typeof(MainLayout)">
+                <section class="page-card"><h1>Page not found</h1><p>This page is not available.</p><a href="/">Return to Simple2</a></section>
+            </LayoutView>
+        </NotFound>
+    </Router>
+}
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += RefreshView;
+        await Session.InitializeAsync();
+    }
+    private void RefreshView() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Session.Changed -= RefreshView;
+}

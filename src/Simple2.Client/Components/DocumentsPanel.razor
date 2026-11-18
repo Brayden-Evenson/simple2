@@ -1,0 +1,171 @@
+@implements IDisposable
+@inject Simple2Api Api
+@inject SessionState Session
+@inject IJSRuntime JS
+
+<div class="admin-grid">
+    <section class="page-card">
+        <h2>Add documents</h2>
+        <p>TXT, MD, DOC, DOCX, or text-based PDF. Up to 10,000,000 bytes per file; choose at most @UploadBatch.MaximumFiles files.</p>
+        <p class="info-notice">Extracted text is sent to OpenRouter for indexing. Original files are not retained. Scanned PDFs need OCR outside this app.</p>
+        <div class="field"><label for="document-files">Choose documents</label><InputFile id="document-files" OnChange="SelectFiles" multiple accept="@string.Join(",", PublicLimits.SupportedFileExtensions)" disabled="@Busy" /></div>
+        <ErrorNotice Error="batch.Error" RetryReady="RefreshView" />
+        @if (batch.Items.Count > 0)
+        {
+            <ul class="upload-results" aria-label="Selected files">
+                @foreach (var item in batch.Items)
+                {
+                    <li @key="item"><strong>@item.File.Name</strong><span>@(item.Uploaded ? "Indexed — will not be resubmitted" : item.Invalid ? "Cannot upload" : item.Error is not null ? "Failed — kept for retry" : "Ready")</span>
+                        <ErrorNotice Error="item.Error" RetryReady="RefreshView" />
+                        @if (item.Error?.MayHaveCommitted == true) { <p class="field-hint">This upload may have completed. Review the indexed documents before intentionally retrying it.</p> }
+                    </li>
+                }
+            </ul>
+        }
+        @if (batch.Progress is not null) { <p role="status" class="status-line"><span class="spinner" aria-hidden="true"></span> @batch.Progress</p> }
+        <button class="primary" disabled="@(Busy || !batch.CanRun)" @onclick="Upload">@(batch.Running ? "Indexing…" : batch.Items.Any(x => x.Error is not null && !x.Invalid) ? "Retry failed / remaining files" : "Index selected files")</button>
+        <details class="paste-text">
+            <summary>Or paste a document’s text</summary>
+            <form @onsubmit="SaveText" @onsubmit:preventDefault novalidate aria-busy="@(savingText ? "true" : "false")">
+                <div class="field"><label for="document-name">Document name</label><input id="document-name" maxlength="@PublicLimits.MaximumDocumentNameLength" @bind="textName" @bind:event="oninput" disabled="@Busy" required /></div>
+                <div class="field"><label for="document-content">Document text</label><textarea id="document-content" rows="8" maxlength="@PublicLimits.MaximumDocumentCharacters" @bind="textContent" @bind:event="oninput" disabled="@Busy" required></textarea><p class="field-hint">@textContent.Length.ToString("N0") / @PublicLimits.MaximumDocumentCharacters.ToString("N0") characters</p></div>
+                <ErrorNotice Error="textError" RetryReady="RefreshView" />
+                @if (textError?.MayHaveCommitted == true) { <p>Indexing may have completed. Review the list before retrying.</p> }
+                <button class="primary" type="submit" disabled="@(Busy || textError?.IsCoolingDown == true)">@(savingText ? "Indexing…" : "Index text")</button>
+            </form>
+        </details>
+    </section>
+    <section class="page-card">
+        <div class="section-heading"><h2 id="documents-title" tabindex="-1">Indexed documents</h2><button class="quiet" disabled="@(loading || Busy || listError?.IsCoolingDown == true)" @onclick="() => LoadAsync(true)">Refresh list</button></div>
+        <p class="field-hint">Removing a document only changes future answers. Existing saved answers may still contain its excerpts.</p>
+        @if (notice is not null) { <p class="success-notice" role="status">@notice</p> }
+        <ErrorNotice Error="listError" RetryReady="RefreshView" />
+        @if (listError is not null) { <button disabled="@(loading || listError.IsCoolingDown)" @onclick="() => LoadAsync(true)">Retry documents</button> }
+        @if (loading && documents.Count == 0) { <p class="empty-state" role="status">Loading documents…</p> }
+        else if (documents.Count == 0 && listError is null) { <p class="empty-state">No documents indexed yet. Add a file or paste text to build the knowledge base.</p> }
+        <ul class="record-list">
+            @foreach (var document in documents)
+            {
+                <li @key="document.Id"><div class="record-heading"><strong>@document.Name</strong><button id="@($"delete-document-{document.Id:N}")" class="quiet danger-text" disabled="@Busy" @onclick="() => deleteTarget = document.Id" aria-label="Delete document: @document.Name">Delete</button></div>
+                    <p class="record-meta"><time datetime="@document.AddedAt.ToString("O")">@document.AddedAt.ToLocalTime().ToString("MMM d, yyyy")</time> · @document.Characters.ToString("N0") characters · @document.Chunks.ToString("N0") chunks</p>
+                    @if (deleteTarget == document.Id)
+                    {
+                        <InlineConfirmation Title="Delete this indexed document?" ConfirmText="Delete document" Busy="deleting" ReturnFocusId="@($"delete-document-{document.Id:N}")" OnCancel="() => deleteTarget = null" OnConfirm="() => Delete(document.Id)">
+                            <p>Removes this document from future answers. Existing saved answers may still contain its excerpts.</p>
+                        </InlineConfirmation>
+                    }
+                </li>
+            }
+        </ul>
+        @if (offset < total) { <button disabled="@(loading || Busy || listError?.IsCoolingDown == true)" @onclick="() => LoadAsync()">@(loading ? "Loading…" : "Load more documents")</button> }
+    </section>
+</div>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly UploadBatch batch = new();
+    private readonly List<DocumentDto> documents = [];
+    private long privacyVersion;
+    private bool loading, deleting, savingText;
+    private bool Busy => deleting || savingText || batch.Running;
+    private bool Current => !lifetime.IsCancellationRequested && Session.IsAdmin && Session.PrivacyVersion == privacyVersion;
+    private Guid? deleteTarget;
+    private int offset, total;
+    private string textName = "", textContent = "";
+    private string? notice;
+    private ApiException? listError, textError;
+    protected override async Task OnInitializedAsync()
+    {
+        privacyVersion = Session.PrivacyVersion;
+        batch.Changed += RefreshView;
+        if (Session.IsAdmin) await LoadAsync(true);
+    }
+    private void RefreshView() { if (Current) _ = InvokeAsync(StateHasChanged); }
+    private async Task LoadAsync(bool reset = false)
+    {
+        if (!Current || loading || listError?.IsCoolingDown == true) return;
+        loading = true;
+        listError = null;
+        try
+        {
+            var page = await Api.DocumentsAsync(reset ? 0 : offset, lifetime.Token);
+            if (!Current) return;
+            if (reset) documents.Clear();
+            foreach (var item in page.Items) { documents.RemoveAll(x => x.Id == item.Id); documents.Add(item); }
+            offset = page.Offset + page.Items.Count;
+            total = page.Total;
+        }
+        catch (ApiException error) { if (Current) listError = error; }
+        catch (OperationCanceledException) { }
+        finally { if (Current) loading = false; }
+    }
+    private void SelectFiles(InputFileChangeEventArgs args)
+    {
+        if (Busy) return;
+        notice = null;
+        if (args.FileCount > UploadBatch.MaximumFiles) batch.RejectTooMany();
+        else batch.Select(args.GetMultipleFiles(UploadBatch.MaximumFiles));
+    }
+    private async Task Upload()
+    {
+        if (!Current || Busy || !batch.CanRun) return;
+        notice = null;
+        try
+        {
+            var succeeded = await batch.RunAsync(Api.UploadAsync, lifetime.Token);
+            if (!Current) return;
+            if (succeeded > 0) { notice = $"{succeeded} {(succeeded == 1 ? "document" : "documents")} indexed."; await LoadAsync(true); }
+        }
+        catch (ApiException error) { if (Current) listError = error; }
+        catch (OperationCanceledException) { }
+    }
+    private async Task SaveText()
+    {
+        if (!Current || Busy || textError?.IsCoolingDown == true) return;
+        textError = string.IsNullOrWhiteSpace(textName) || textName.Trim().Length > PublicLimits.MaximumDocumentNameLength
+            ? ApiException.Validation("name", $"Use a document name from 1 to {PublicLimits.MaximumDocumentNameLength} characters.")
+            : string.IsNullOrWhiteSpace(textContent) || textContent.Length > PublicLimits.MaximumDocumentCharacters
+                ? ApiException.Validation("content", $"Enter nonblank text up to {PublicLimits.MaximumDocumentCharacters:N0} characters.") : null;
+        if (textError is not null) return;
+        savingText = true;
+        notice = null;
+        try
+        {
+            await Api.CreateDocumentAsync(new CreateDocumentRequest(textName.Trim(), textContent), lifetime.Token);
+            if (!Current) return;
+            textName = textContent = "";
+            notice = "Document indexed.";
+            await LoadAsync(true);
+        }
+        catch (ApiException error) { if (Current) textError = error; }
+        catch (OperationCanceledException) { }
+        finally { if (Current) savingText = false; }
+    }
+    private async Task Delete(Guid id)
+    {
+        if (!Current || Busy || listError?.IsCoolingDown == true) return;
+        deleting = true;
+        listError = null;
+        notice = null;
+        try
+        {
+            await Api.DeleteDocumentAsync(id, lifetime.Token);
+            if (!Current) return;
+            deleteTarget = null;
+            notice = "Document removed from future answers. Saved excerpts are unchanged.";
+            await LoadAsync(true);
+            if (Current) await JS.InvokeVoidAsync("simple2.focusById", "documents-title");
+        }
+        catch (ApiException error) { if (Current) listError = error; }
+        catch (OperationCanceledException) { }
+        finally { if (Current) deleting = false; }
+    }
+    public void Dispose()
+    {
+        batch.Changed -= RefreshView;
+        lifetime.Cancel();
+        lifetime.Dispose();
+        documents.Clear();
+        textName = textContent = "";
+    }
+}

@@ -1,0 +1,4 @@
+@page "/"
+@inject SessionState Session
+<PageTitle>Simple2</PageTitle>
+<RedirectTo Href="@(Session.CanChat ? "/chat" : "/login")" />

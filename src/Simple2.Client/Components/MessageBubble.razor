@@ -1,0 +1,20 @@
+<article class="message @(Message.Role == MessageRole.User ? "message-user" : "message-assistant")" data-message-id="@Message.Id" data-sequence="@Message.Sequence">
+    <header><strong>@(Message.Role == MessageRole.User ? "You" : "Simple2")</strong><time datetime="@Message.CreatedAt.ToString("O")">@Message.CreatedAt.ToLocalTime().ToString("MMM d, HH:mm")</time><span class="sr-only">Saved</span></header>
+    <div class="message-text">@Message.Content</div>
+    @if (Message.Sources.Count > 0)
+    {
+        <div class="sources" aria-label="Saved sources">
+            <p class="source-label">@Message.Sources.Count saved @(Message.Sources.Count == 1 ? "source" : "sources")</p>
+            @foreach (var source in Message.Sources.OrderBy(x => x.Number))
+            {
+                <details class="source" @key="source.Number">
+                    <summary><span class="source-number">[@source.Number]</span> @source.DocumentName <span class="muted">· View excerpt</span></summary>
+                    <p class="source-excerpt" tabindex="0">@source.Excerpt</p>
+                </details>
+            }
+        </div>
+    }
+</article>
+@code {
+    [Parameter, EditorRequired] public MessageDto Message { get; set; } = default!;
+}

@@ -1,0 +1,100 @@
+@page "/verify-email"
+@implements IDisposable
+@inject Simple2Api Api
+@inject SessionState Session
+@inject IJSRuntime JS
+
+<PageTitle>Confirm email · Simple2</PageTitle>
+<section class="account-page page-card">
+    <p class="eyebrow">EMAIL CONFIRMATION</p>
+    <h1>@(confirmed ? "Email confirmed" : "Confirm your email")</h1>
+    @if (working)
+    {
+        <p role="status"><span class="spinner" aria-hidden="true"></span> Checking your confirmation link…</p>
+    }
+    else if (confirmed)
+    {
+        <p class="success-notice" role="status">Your email has been confirmed. This does not sign you in or switch accounts.</p>
+        @if (Session.User is { } user)
+        {
+            @if (user.Id != confirmedUserId) { <p>You are still signed in as <strong>@user.Email</strong>.</p> }
+            else if (user.Access == AccessState.ApprovalRequired) { <p>Your email is verified; an administrator must approve access before chat.</p> }
+            <a class="button primary" href="@(Session.CanChat ? "/chat" : "/login")">@(Session.CanChat ? "Continue to Chat" : "View account status")</a>
+        }
+        else { <p>You can now sign in to check your access.</p><a class="button primary" href="/login">Sign in</a> }
+        @if (error is not null)
+        {
+            <ErrorNotice Error="error" RetryReady="RefreshView" />
+            <button disabled="@(working || error.IsCoolingDown)" @onclick="RefreshSession">Check account status</button>
+        }
+    }
+    else
+    {
+        <ErrorNotice Error="error" RetryReady="RefreshView" />
+        <p>Return to the account page to sign in or request a new verification email.</p>
+        <a class="button primary" href="/login">Return to sign in / resend</a>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "userId")] public string? UserId { get; set; }
+    [SupplyParameterFromQuery(Name = "code")] public string? Code { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private string? capturedUserId, capturedCode;
+    private Guid confirmedUserId;
+    private bool captured, started, working = true, confirmed;
+    private ApiException? error;
+
+    protected override void OnParametersSet()
+    {
+        if (captured) return;
+        captured = true;
+        // Blazor query binding decodes once. Never decode the token again.
+        capturedUserId = UserId;
+        capturedCode = Code;
+        UserId = Code = null;
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (started) return;
+        started = true; // Set before any await: rerenders cannot submit twice.
+        try
+        {
+            await JS.InvokeVoidAsync("simple2.clearVerificationQuery", lifetime.Token);
+            if (!Guid.TryParse(capturedUserId, out confirmedUserId) || string.IsNullOrWhiteSpace(capturedCode) || capturedCode.Length > 4096)
+            {
+                error = new ApiException("This link is missing valid confirmation details. Request a new verification email.", "invalid_confirmation", 400);
+                return;
+            }
+            await Api.ConfirmEmailAsync(new ConfirmEmailRequest(capturedUserId!, capturedCode), lifetime.Token);
+            confirmed = true;
+            await Session.RefreshAsync(lifetime.Token); // Confirmation never establishes a session.
+        }
+        catch (ApiException failure) { if (!lifetime.IsCancellationRequested) error = failure; }
+        catch (JSException) { error = new ApiException("The confirmation page could not be prepared safely. Reopen your email link and try again.", "page_unavailable"); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally
+        {
+            capturedUserId = capturedCode = null;
+            working = false;
+            if (!lifetime.IsCancellationRequested) StateHasChanged();
+        }
+    }
+    private void RefreshView() => _ = InvokeAsync(StateHasChanged);
+    private async Task RefreshSession()
+    {
+        working = true;
+        error = null;
+        try { await Session.RefreshAsync(lifetime.Token); }
+        catch (ApiException failure) { if (!lifetime.IsCancellationRequested) error = failure; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { working = false; }
+    }
+    public void Dispose()
+    {
+        capturedUserId = capturedCode = null;
+        UserId = Code = null;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}
