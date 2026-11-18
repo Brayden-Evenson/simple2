@@ -37,7 +37,7 @@ public static class AuthEndpoints
                 errors.AddRange(result.Errors.Select(x => x.Description));
             }
             if (errors.Count != 0) throw new ApiFault(400, "validation_failed", "Check the supplied values.", new() { ["password"] = errors.ToArray() });
-            throttle.Check("verification", users.NormalizeEmail(email)!, 3, context);
+            throttle.CheckVerification(users.NormalizeEmail(email)!, context);
             AppUser? user;
             using (await writes.EnterAsync(context.RequestAborted))
             {
@@ -61,7 +61,7 @@ public static class AuthEndpoints
             UserManager<AppUser> users, IConfirmationEmail emailSender, EmailThrottle throttle) =>
         {
             var email = EmailAddress.Validate(request.Email);
-            throttle.Check("verification", users.NormalizeEmail(email)!, 3, context);
+            throttle.CheckVerification(users.NormalizeEmail(email)!, context);
             var user = await users.FindByEmailAsync(email);
             if (user is { EmailConfirmed: false })
                 await emailSender.SendAsync(user, await ConfirmationEmail.TokenAsync(users, user), context.RequestAborted);
@@ -88,7 +88,7 @@ public static class AuthEndpoints
             var email = request.Email?.Trim() ?? "";
             if (email.Length > PublicLimits.MaximumEmailLength || request.Password is null || request.Password.Length > PublicLimits.MaximumPasswordLength)
                 throw InvalidCredentials();
-            throttle.Check("login", users.NormalizeEmail(email)!, 10, context);
+            throttle.CheckLogin(users.NormalizeEmail(email)!, context);
             var user = await users.FindByEmailAsync(email);
             if (user is null)
             {

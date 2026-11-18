@@ -108,24 +108,31 @@ public sealed class AuthTests
     [Fact]
     public async Task Resend_is_generic_and_throttled_by_normalized_email()
     {
-        await using var app = new TestApp();
+        await using var app = new TestApp(settings: new()
+        {
+            ["RATE_LIMIT_VERIFICATION_EMAIL_PERMITS"] = "1", ["RATE_LIMIT_VERIFICATION_EMAIL_WINDOW_SECONDS"] = "180"
+        });
         using var browser = await app.BrowserAsync();
-        for (var attempt = 0; attempt < 3; attempt++)
-            Assert.Equal(HttpStatusCode.Accepted, (await browser.Http.PostAsJsonAsync("/api/auth/resend-verification", new ResendVerificationRequest("NOBODY@example.test"))).StatusCode);
-        var response = await browser.Http.PostAsJsonAsync("/api/auth/resend-verification", new ResendVerificationRequest(" nobody@EXAMPLE.test "));
-        Assert.NotNull(response.Headers.RetryAfter);
+        Assert.Equal(HttpStatusCode.Accepted, (await browser.Http.PostAsJsonAsync("/api/auth/resend-verification", new ResendVerificationRequest("NOBODY@example.test"))).StatusCode);
+        var response = await browser.Http.PostAsJsonAsync("/api/auth/register", new CredentialsRequest(" nobody@EXAMPLE.test ", TestApp.Password));
+        Assert.Equal(TimeSpan.FromSeconds(180), response.Headers.RetryAfter?.Delta);
         await Browser.ErrorAsync(response, HttpStatusCode.TooManyRequests, "rate_limited");
     }
 
     [Fact]
-    public async Task Invalid_credentials_and_lockout_are_non_enumerating()
+    public async Task Invalid_credentials_and_configured_lockout_are_non_enumerating()
     {
-        await using var app = new TestApp();
+        await using var app = new TestApp(settings: new()
+        {
+            ["RATE_LIMIT_LOGIN_LOCKOUT_ATTEMPTS"] = "2", ["RATE_LIMIT_LOGIN_LOCKOUT_SECONDS"] = "120",
+            ["RATE_LIMIT_LOGIN_EMAIL_PERMITS"] = "3", ["RATE_LIMIT_LOGIN_EMAIL_WINDOW_SECONDS"] = "180"
+        });
         await app.SeedUserAsync("person@example.test");
         using var browser = await app.BrowserAsync();
         var unknown = await browser.Http.PostAsJsonAsync("/api/auth/login", new CredentialsRequest("unknown@example.test", "wrong"));
         var generic = await unknown.Content.ReadAsStringAsync();
-        for (var attempt = 0; attempt < 5; attempt++)
+        var beforeFailures = DateTimeOffset.UtcNow;
+        for (var attempt = 0; attempt < 2; attempt++)
         {
             var invalid = await browser.Http.PostAsJsonAsync("/api/auth/login", new CredentialsRequest("person@example.test", "wrong"));
             Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
@@ -134,7 +141,12 @@ public sealed class AuthTests
         var locked = await browser.Http.PostAsJsonAsync("/api/auth/login", new CredentialsRequest("person@example.test", TestApp.Password));
         Assert.Equal(generic, await locked.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Unauthorized, locked.StatusCode);
-        Assert.True((await app.InDbAsync(db => db.Users.SingleAsync())).LockoutEnd > DateTimeOffset.UtcNow);
+        var lockoutEnd = (await app.InDbAsync(db => db.Users.SingleAsync())).LockoutEnd;
+        Assert.NotNull(lockoutEnd);
+        Assert.InRange(lockoutEnd.Value, beforeFailures.AddSeconds(120), DateTimeOffset.UtcNow.AddSeconds(120));
+        var throttled = await browser.Http.PostAsJsonAsync("/api/auth/login", new CredentialsRequest("PERSON@example.test", TestApp.Password));
+        Assert.Equal(TimeSpan.FromSeconds(180), throttled.Headers.RetryAfter?.Delta);
+        await Browser.ErrorAsync(throttled, HttpStatusCode.TooManyRequests, "rate_limited");
     }
 
     [Fact]

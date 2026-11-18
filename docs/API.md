@@ -48,7 +48,7 @@ Every error body:
 | 403 | `email_unverified`, `not_whitelisted`, `admin_required` |
 | 404 | `not_found` (missing **or non-owned** conversation IDs) |
 | 409 | `admin_safety`, `embedding_model_mismatch`, `conversation_changed`, `conversation_busy`, `request_id_conflict` |
-| 429 | `rate_limited`, always with `Retry-After` |
+| 429 | `rate_limited`, always with `Retry-After`; see [Simple2 rate-limit settings](../README.md#rate-limits) |
 | 502 | `provider_error`, `provider_invalid_response` (no raw provider details) |
 | 503 | `email_unavailable`, `provider_not_configured`; UI-only `client_not_built` until Client exists |
 | 504 | `provider_timeout` |

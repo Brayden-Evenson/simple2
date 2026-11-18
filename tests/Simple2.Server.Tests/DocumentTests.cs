@@ -220,12 +220,15 @@ public sealed class DocumentTests
     [Fact]
     public async Task Per_user_upload_throttling_returns_retry_after_without_an_extra_model_call()
     {
-        await using var app = new TestApp();
+        await using var app = new TestApp(settings: new()
+        {
+            ["RATE_LIMIT_UPLOAD_PERMITS"] = "2", ["RATE_LIMIT_UPLOAD_WINDOW_SECONDS"] = "180"
+        });
         using var admin = await AdminAsync(app);
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 2; i++)
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.Http.PostAsJsonAsync("/api/admin/documents", new CreateDocumentRequest("", ""))).StatusCode);
         var response = await admin.Http.PostAsJsonAsync("/api/admin/documents", new CreateDocumentRequest("Valid", "Not sent to provider after rate limit."));
-        Assert.NotNull(response.Headers.RetryAfter);
+        Assert.InRange(response.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 120, 180);
         await Browser.ErrorAsync(response, HttpStatusCode.TooManyRequests, "rate_limited");
         Assert.Equal(0, app.Model.EmbedCalls);
     }

@@ -72,11 +72,25 @@ Only a few additional server settings are used:
 
 All private directories must be outside both server and client `wwwroot`. Put custom private paths outside the repository, or add explicit ignore rules; `.gitignore` protects known defaults, not arbitrary operator-selected directories. Protect them using the service account's filesystem permissions; keys are not encrypted at rest by this application. Unix directories are created owner-only. Set restrictive Windows ACLs yourself. Do not configure private paths inside a frontend/static-asset tree. Configuration is never exposed in Contracts or client assets.
 
+### Rate limits
+
+Simple2 reads these settings from `.env` at startup. Omitted settings use the defaults below. Counts must be positive integers and durations must be 1–86,400 seconds. Restart the server after changes. These settings do not affect OpenRouter or reverse-proxy limits.
+
+| Scope | Count setting (default) | Duration setting in seconds (default) |
+| --- | --- | --- |
+| Session and CSRF reads, shared per IP | `RATE_LIMIT_SESSION_READ_PERMITS` (120) | `RATE_LIMIT_SESSION_READ_WINDOW_SECONDS` (60) |
+| Public auth requests, per IP | `RATE_LIMIT_PUBLIC_AUTH_PERMITS` (30) | `RATE_LIMIT_PUBLIC_AUTH_WINDOW_SECONDS` (60) |
+| Chat sends, per user | `RATE_LIMIT_CHAT_SEND_PERMITS` (20) | `RATE_LIMIT_CHAT_SEND_WINDOW_SECONDS` (60) |
+| Document indexing (file or pasted text), per user | `RATE_LIMIT_UPLOAD_PERMITS` (5) | `RATE_LIMIT_UPLOAD_WINDOW_SECONDS` (600) |
+| Registration and verification resend, shared per normalized email | `RATE_LIMIT_VERIFICATION_EMAIL_PERMITS` (3) | `RATE_LIMIT_VERIFICATION_EMAIL_WINDOW_SECONDS` (900) |
+| Login attempts, per normalized email | `RATE_LIMIT_LOGIN_EMAIL_PERMITS` (10) | `RATE_LIMIT_LOGIN_EMAIL_WINDOW_SECONDS` (900) |
+| Identity lockout after failed passwords, per account | `RATE_LIMIT_LOGIN_LOCKOUT_ATTEMPTS` (5) | `RATE_LIMIT_LOGIN_LOCKOUT_SECONDS` (900) |
+
 ## Security and privacy model
 
 - Exactly two grant levels: **Regular** (own chat/history) and **Admin** (Regular plus document/access management). Grants may precede registration. No separate role whitelist survives removing the main grant.
 - Every protected API request reads the existing user, confirmation state, and **current database grant**. Revocation/demotion affects existing cookies on the next request. Re-granting restores access to retained history.
-- Email/password only. Passwords use Identity hashing and require **12–256 characters with uppercase, lowercase, a digit, and a symbol**. Unique normalized email is enforced in SQLite. Five bad passwords lock an account for 15 minutes; public IP/email throttles have non-enumerating errors. No remember-me option.
+- Email/password only. Passwords use Identity hashing and require **12–256 characters with uppercase, lowercase, a digit, and a symbol**. Unique normalized email is enforced in SQLite. By default, five bad passwords lock an account for 15 minutes; public IP/email throttles have non-enumerating errors. No remember-me option.
 - Fixed eight-hour session; no sliding renewal. Production cookie is host-only `__Host-Simple2.Session`, HttpOnly, Secure, SameSite=Lax, path `/`. Development/Test uses `Simple2.Development.Session`, and HTTP is restricted to loopback. Logout clears the cookie. Unknown/deleted users or invalid security stamps cannot use old cookies.
 - Obtain `GET /api/auth/csrf`, then send its `requestToken` as **`X-CSRF-TOKEN` on every POST/PUT/PATCH/DELETE**, including auth, confirmation, and multipart upload. Refresh after login/logout. Missing/invalid headers return `400/csrf_invalid` before parsing uploads. `X-SimpleChat-Request`, caller IDs, roles, histories, and source arrays are not authority.
 - Admin self-removal/demotion is forbidden. A short serialized SQLite transaction also protects the last Admin grant tied to an existing confirmed account; unregistered/unverified Admin grants do not count as replacements.

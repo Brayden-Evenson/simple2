@@ -25,6 +25,14 @@ public sealed class ServerSettings
     public int RagSourceCount { get; }
     public int? DocumentUploadFileLimit { get; }
     public TimeSpan ProviderTimeout { get; }
+    internal RequestRateLimit SessionReadRateLimit { get; }
+    internal RequestRateLimit PublicAuthRateLimit { get; }
+    internal RequestRateLimit ChatSendRateLimit { get; }
+    internal RequestRateLimit UploadRateLimit { get; }
+    internal RequestRateLimit VerificationEmailRateLimit { get; }
+    internal RequestRateLimit LoginEmailRateLimit { get; }
+    internal int LoginLockoutAttempts { get; }
+    internal TimeSpan LoginLockoutDuration { get; }
     public bool IsPrivateHttpEnvironment { get; }
     public string DefaultUserEmails { get; }
     public string DefaultAdminEmails { get; }
@@ -68,6 +76,14 @@ public sealed class ServerSettings
         if (!string.IsNullOrWhiteSpace(config["DOCUMENT_UPLOAD_FILE_LIMIT"]))
             DocumentUploadFileLimit = Integer(config, "DOCUMENT_UPLOAD_FILE_LIMIT", 1, 1, int.MaxValue);
         ProviderTimeout = TimeSpan.FromSeconds(Integer(config, "OPENROUTER_TIMEOUT_SECONDS", 60, 5, 120));
+        SessionReadRateLimit = ReadRateLimit(config, "SESSION_READ", 120, 60);
+        PublicAuthRateLimit = ReadRateLimit(config, "PUBLIC_AUTH", 30, 60);
+        ChatSendRateLimit = ReadRateLimit(config, "CHAT_SEND", 20, 60);
+        UploadRateLimit = ReadRateLimit(config, "UPLOAD", 5, 600);
+        VerificationEmailRateLimit = ReadRateLimit(config, "VERIFICATION_EMAIL", 3, 900);
+        LoginEmailRateLimit = ReadRateLimit(config, "LOGIN_EMAIL", 10, 900);
+        LoginLockoutAttempts = Integer(config, "RATE_LIMIT_LOGIN_LOCKOUT_ATTEMPTS", 5, 1, int.MaxValue);
+        LoginLockoutDuration = TimeSpan.FromSeconds(Integer(config, "RATE_LIMIT_LOGIN_LOCKOUT_SECONDS", 900, 1, 86_400));
         DefaultUserEmails = config["DEFAULT_WHITELISTED_USER_EMAILS"] ?? "";
         DefaultAdminEmails = config["DEFAULT_WHITELISTED_ADMIN_EMAILS"] ?? "";
     }
@@ -103,6 +119,10 @@ public sealed class ServerSettings
         return path;
     }
 
+    private static RequestRateLimit ReadRateLimit(IConfiguration config, string policy, int permits, int windowSeconds) => new(
+        Integer(config, $"RATE_LIMIT_{policy}_PERMITS", permits, 1, int.MaxValue),
+        TimeSpan.FromSeconds(Integer(config, $"RATE_LIMIT_{policy}_WINDOW_SECONDS", windowSeconds, 1, 86_400)));
+
     private static int Integer(IConfiguration config, string name, int defaultValue, int minimum, int maximum)
     {
         var raw = config[name];
@@ -112,6 +132,8 @@ public sealed class ServerSettings
         return value;
     }
 }
+
+internal readonly record struct RequestRateLimit(int Permits, TimeSpan Window);
 
 internal static class EmailAddress
 {

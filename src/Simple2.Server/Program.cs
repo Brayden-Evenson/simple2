@@ -96,12 +96,15 @@ builder.Services.AddIdentityCore<AppUser>(options =>
     options.Password.RequireUppercase = true;
     options.Password.RequireLowercase = true;
     options.Password.RequireNonAlphanumeric = true;
-    options.Lockout.MaxFailedAccessAttempts = 5;
-    options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
     options.Lockout.AllowedForNewUsers = true;
     options.SignIn.RequireConfirmedEmail = false;
     options.SignIn.RequireConfirmedAccount = false;
 }).AddEntityFrameworkStores<AppDbContext>().AddSignInManager().AddDefaultTokenProviders();
+builder.Services.AddOptions<IdentityOptions>().Configure<ServerSettings>((options, settings) =>
+{
+    options.Lockout.MaxFailedAccessAttempts = settings.LoginLockoutAttempts;
+    options.Lockout.DefaultLockoutTimeSpan = settings.LoginLockoutDuration;
+});
 builder.Services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromHours(24));
 builder.Services.AddDataProtection().SetApplicationName("Simple2");
 builder.Services.AddOptions<KeyManagementOptions>().Configure<ServerSettings, ILoggerFactory>((options, settings, logs) =>
@@ -155,14 +158,13 @@ builder.Services.AddRateLimiter(options =>
         context.HttpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         await context.HttpContext.Response.WriteAsJsonAsync(new ApiError("Too many requests. Try again later.", "rate_limited"), JsonDefaults.Options, ct);
     };
-    options.AddPolicy("session-read", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "loopback", _ =>
-        new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
-    options.AddPolicy("public-auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "loopback", _ =>
-        new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
-    options.AddPolicy("chat-send", context => RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous", _ =>
-        new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true }));
-    options.AddPolicy("upload", context => RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous", _ =>
-        new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0, AutoReplenishment = true }));
+});
+builder.Services.AddOptions<RateLimiterOptions>().Configure<ServerSettings>((options, settings) =>
+{
+    options.AddPolicy("session-read", context => FixedWindow(context.Connection.RemoteIpAddress?.ToString() ?? "loopback", settings.SessionReadRateLimit));
+    options.AddPolicy("public-auth", context => FixedWindow(context.Connection.RemoteIpAddress?.ToString() ?? "loopback", settings.PublicAuthRateLimit));
+    options.AddPolicy("chat-send", context => FixedWindow(UserRateLimitKey(context), settings.ChatSendRateLimit));
+    options.AddPolicy("upload", context => FixedWindow(UserRateLimitKey(context), settings.UploadRateLimit));
 });
 
 var app = builder.Build();
@@ -199,6 +201,15 @@ app.MapDocuments();
 app.MapConversations();
 app.MapUiAndApiFallbacks();
 await app.RunAsync();
+
+static string UserRateLimitKey(HttpContext context) =>
+    context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
+
+static RateLimitPartition<string> FixedWindow(string key, RequestRateLimit limit) =>
+    RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = limit.Permits, Window = limit.Window, QueueLimit = 0, AutoReplenishment = true
+    });
 
 static Task WriteCookieFailure(RedirectContext<CookieAuthenticationOptions> context, int status, string code, string message)
 {

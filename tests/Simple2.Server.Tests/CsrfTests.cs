@@ -59,13 +59,16 @@ public sealed class CsrfTests
     }
 
     [Fact]
-    public async Task Csrf_discovery_is_rate_limited_with_retry_after()
+    public async Task Csrf_and_session_discovery_share_the_configured_limit()
     {
-        await using var app = new TestApp();
-        using var browser = await app.BrowserAsync(); // consumes the first of 120 session reads
-        for (var i = 1; i < 120; i++) Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/api/auth/csrf")).StatusCode);
+        await using var app = new TestApp(settings: new()
+        {
+            ["RATE_LIMIT_SESSION_READ_PERMITS"] = "2", ["RATE_LIMIT_SESSION_READ_WINDOW_SECONDS"] = "180"
+        });
+        using var browser = await app.BrowserAsync(); // consumes the first session read
+        Assert.Equal(HttpStatusCode.OK, (await browser.Http.GetAsync("/api/auth/me")).StatusCode);
         var response = await browser.Http.GetAsync("/api/auth/csrf");
-        Assert.NotNull(response.Headers.RetryAfter);
+        Assert.InRange(response.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 120, 180);
         await Browser.ErrorAsync(response, HttpStatusCode.TooManyRequests, "rate_limited");
     }
 

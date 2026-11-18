@@ -70,6 +70,10 @@ public sealed class ConfigurationAndHostingTests
     [InlineData("DOCUMENT_UPLOAD_FILE_LIMIT", "0")]
     [InlineData("DOCUMENT_UPLOAD_FILE_LIMIT", "-1")]
     [InlineData("DOCUMENT_UPLOAD_FILE_LIMIT", "invalid")]
+    [InlineData("RATE_LIMIT_CHAT_SEND_PERMITS", "0")]
+    [InlineData("RATE_LIMIT_UPLOAD_WINDOW_SECONDS", "86401")]
+    [InlineData("RATE_LIMIT_VERIFICATION_EMAIL_WINDOW_SECONDS", "invalid")]
+    [InlineData("RATE_LIMIT_LOGIN_LOCKOUT_ATTEMPTS", "-1")]
     public void Unsafe_production_settings_fail_startup(string key, string value)
     {
         var settings = ProductionSettings();
@@ -130,14 +134,17 @@ public sealed class ConfigurationAndHostingTests
     }
 
     [Fact]
-    public async Task Public_IP_limit_applies_even_to_invalid_bodies_and_supplies_retry_after()
+    public async Task Configured_public_IP_limit_applies_even_to_invalid_bodies_and_supplies_retry_after()
     {
-        await using var app = new TestApp();
+        await using var app = new TestApp(settings: new()
+        {
+            ["RATE_LIMIT_PUBLIC_AUTH_PERMITS"] = "2", ["RATE_LIMIT_PUBLIC_AUTH_WINDOW_SECONDS"] = "180"
+        });
         using var browser = await app.BrowserAsync();
-        for (var i = 0; i < 30; i++)
+        for (var i = 0; i < 2; i++)
             Assert.Equal(HttpStatusCode.BadRequest, (await browser.Http.PostAsJsonAsync("/api/auth/register", new { })).StatusCode);
         var response = await browser.Http.PostAsJsonAsync("/api/auth/register", new { });
-        Assert.NotNull(response.Headers.RetryAfter);
+        Assert.InRange(response.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 120, 180);
         await Browser.ErrorAsync(response, HttpStatusCode.TooManyRequests, "rate_limited");
     }
 

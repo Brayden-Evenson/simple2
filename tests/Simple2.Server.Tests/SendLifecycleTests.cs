@@ -13,6 +13,28 @@ namespace Simple2.Server.Tests;
 public sealed class SendLifecycleTests
 {
     [Fact]
+    public async Task Configured_chat_send_limit_is_per_user()
+    {
+        await using var app = new TestApp(settings: new()
+        {
+            ["RATE_LIMIT_CHAT_SEND_PERMITS"] = "1", ["RATE_LIMIT_CHAT_SEND_WINDOW_SECONDS"] = "180"
+        });
+        await app.SeedUserAsync("user@example.test", role: Role.Regular);
+        await app.SeedUserAsync("other@example.test", role: Role.Regular);
+        using var user = await app.BrowserAsync();
+        using var other = await app.BrowserAsync();
+        await user.LoginAsync("user@example.test");
+        await other.LoginAsync("other@example.test");
+        var first = await user.CreateConversationAsync();
+        var second = await user.CreateConversationAsync();
+        await user.SendAsync(first.Id, "First question");
+        var response = await user.Http.PostAsJsonAsync($"/api/conversations/{second.Id}/messages", new SendMessageRequest("Second question", Guid.NewGuid(), 0));
+        Assert.InRange(response.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 120, 180);
+        await Browser.ErrorAsync(response, HttpStatusCode.TooManyRequests, "rate_limited");
+        await other.SendAsync((await other.CreateConversationAsync()).Id, "Another user's question");
+    }
+
+    [Fact]
     public async Task Concurrent_send_and_delete_are_busy_stale_send_conflicts_and_locks_are_removed()
     {
         await using var app = new TestApp();
