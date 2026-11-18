@@ -109,6 +109,7 @@ Whole group requires **current active Admin**; Regular cannot list even document
 | GET `/api/admin/documents?offset=0&limit=50` | None | `Page<DocumentDto>`, newest first |
 | GET `/api/admin/documents/{id}` | None | 200 `DocumentDto` or 404 |
 | POST `/api/admin/documents` | `{ name, content }` | 201 `DocumentDto`, Location header |
+| GET `/api/admin/documents/upload-options` | None | 200 `{ "maximumFiles": 100 }` (or `null` for the value if unlimited); frontend selection limit only |
 | POST `/api/admin/documents/file` | Multipart `file`, optional `name` | 201 `DocumentDto`, Location header |
 | DELETE `/api/admin/documents/{id}` | None | 204 or 404 |
 

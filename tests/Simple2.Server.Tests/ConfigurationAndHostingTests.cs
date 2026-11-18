@@ -67,11 +67,28 @@ public sealed class ConfigurationAndHostingTests
     [InlineData("SMTP_FROM", "invalid")]
     [InlineData("RAG_SOURCE_COUNT", "0")]
     [InlineData("RAG_SOURCE_COUNT", "101")]
+    [InlineData("DOCUMENT_UPLOAD_FILE_LIMIT", "0")]
+    [InlineData("DOCUMENT_UPLOAD_FILE_LIMIT", "-1")]
+    [InlineData("DOCUMENT_UPLOAD_FILE_LIMIT", "invalid")]
     public void Unsafe_production_settings_fail_startup(string key, string value)
     {
         var settings = ProductionSettings();
         settings[key] = value;
         Assert.Throws<InvalidOperationException>(() => new ServerSettings(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new EnvironmentStub { EnvironmentName = "Production" }));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("100", 100)]
+    public async Task Admin_upload_options_expose_the_configured_file_limit(string? setting, int? expected)
+    {
+        await using var app = new TestApp(settings: new() { ["DOCUMENT_UPLOAD_FILE_LIMIT"] = setting });
+        await app.SeedUserAsync("admin@example.test", role: Role.Admin);
+        using var browser = await app.BrowserAsync();
+        await browser.LoginAsync("admin@example.test");
+        var options = await Browser.ReadAsync<DocumentUploadOptionsDto>(await browser.Http.GetAsync("/api/admin/documents/upload-options"));
+        Assert.Equal(expected, options.MaximumFiles);
     }
 
     [Fact]

@@ -14,6 +14,8 @@ public static class DocumentEndpoints
     public static void MapDocuments(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/api/admin/documents").RequireAuthorization("AdminAccess");
+        group.MapGet("/upload-options", (ServerSettings settings) =>
+            Results.Ok(new DocumentUploadOptionsDto(settings.DocumentUploadFileLimit)));
         group.MapGet("", async (int? offset, int? limit, AppDbContext db, CancellationToken ct) =>
         {
             var (start, count) = Pagination.Validate(offset, limit);

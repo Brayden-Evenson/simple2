@@ -23,6 +23,7 @@ public sealed class ServerSettings
     public string ChatbotModel { get; }
     public string EmbeddingModel { get; }
     public int RagSourceCount { get; }
+    public int? DocumentUploadFileLimit { get; }
     public TimeSpan ProviderTimeout { get; }
     public bool IsPrivateHttpEnvironment { get; }
     public string DefaultUserEmails { get; }
@@ -64,6 +65,8 @@ public sealed class ServerSettings
         if (string.IsNullOrWhiteSpace(ChatbotModel) || string.IsNullOrWhiteSpace(EmbeddingModel))
             throw new InvalidOperationException("CHATBOT_MODEL and EMBEDDING_MODEL must be nonempty.");
         RagSourceCount = Integer(config, "RAG_SOURCE_COUNT", 5, 1, 100);
+        if (!string.IsNullOrWhiteSpace(config["DOCUMENT_UPLOAD_FILE_LIMIT"]))
+            DocumentUploadFileLimit = Integer(config, "DOCUMENT_UPLOAD_FILE_LIMIT", 1, 1, int.MaxValue);
         ProviderTimeout = TimeSpan.FromSeconds(Integer(config, "OPENROUTER_TIMEOUT_SECONDS", 60, 5, 120));
         DefaultUserEmails = config["DEFAULT_WHITELISTED_USER_EMAILS"] ?? "";
         DefaultAdminEmails = config["DEFAULT_WHITELISTED_ADMIN_EMAILS"] ?? "";

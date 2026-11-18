@@ -6,9 +6,23 @@
 <div class="admin-grid">
     <section class="page-card">
         <h2>Add documents</h2>
-        <p>TXT, MD, DOC, DOCX, or text-based PDF. Up to 10,000,000 bytes per file; choose at most @UploadBatch.MaximumFiles files.</p>
+        <p>TXT, MD, DOC, DOCX, or text-based PDF. Up to 10,000,000 bytes per file.</p>
         <p class="info-notice">Extracted text is sent to OpenRouter for indexing. Original files are not retained. Scanned PDFs need OCR outside this app.</p>
-        <div class="field"><label for="document-files">Choose documents</label><InputFile id="document-files" OnChange="SelectFiles" multiple accept="@string.Join(",", PublicLimits.SupportedFileExtensions)" disabled="@Busy" /></div>
+        @if (uploadOptions is { } options)
+        {
+            <p id="document-selection-hint">Folder selection includes subfolders. @(options.MaximumFiles is { } limit ? $"Choose at most {limit} files per selection, including unsupported files." : "There is no file count limit per selection.")</p>
+            <div class="field"><label for="document-files">Choose documents</label><InputFile @key="filePickerVersion" id="document-files" OnChange="@(args => SelectFiles(args, folder: false))" multiple accept="@string.Join(",", PublicLimits.SupportedFileExtensions)" disabled="@Busy" aria-describedby="document-selection-hint" /></div>
+            <div class="field"><label for="document-folder">Choose a folder</label><InputFile @key="folderPickerVersion" id="document-folder" OnChange="@(args => SelectFiles(args, folder: true))" webkitdirectory="" multiple disabled="@Busy" aria-describedby="document-selection-hint" /></div>
+        }
+        else if (uploadOptionsError is not null)
+        {
+            <ErrorNotice Error="uploadOptionsError" RetryReady="RefreshView" />
+            <button disabled="@uploadOptionsError.IsCoolingDown" @onclick="LoadUploadOptionsAsync">Retry loading upload settings</button>
+        }
+        else
+        {
+            <p role="status">Loading upload settings…</p>
+        }
         <ErrorNotice Error="batch.Error" RetryReady="RefreshView" />
         @if (batch.Items.Count > 0)
         {
@@ -70,15 +84,16 @@
     private bool Busy => deleting || savingText || batch.Running;
     private bool Current => !lifetime.IsCancellationRequested && Session.IsAdmin && Session.PrivacyVersion == privacyVersion;
     private Guid? deleteTarget;
-    private int offset, total;
+    private int offset, total, filePickerVersion, folderPickerVersion;
     private string textName = "", textContent = "";
     private string? notice;
-    private ApiException? listError, textError;
+    private ApiException? listError, textError, uploadOptionsError;
+    private DocumentUploadOptionsDto? uploadOptions;
     protected override async Task OnInitializedAsync()
     {
         privacyVersion = Session.PrivacyVersion;
         batch.Changed += RefreshView;
-        if (Session.IsAdmin) await LoadAsync(true);
+        if (Current) await Task.WhenAll(LoadUploadOptionsAsync(), LoadAsync(true));
     }
     private void RefreshView() { if (Current) _ = InvokeAsync(StateHasChanged); }
     private async Task LoadAsync(bool reset = false)
@@ -99,12 +114,26 @@
         catch (OperationCanceledException) { }
         finally { if (Current) loading = false; }
     }
-    private void SelectFiles(InputFileChangeEventArgs args)
+    private async Task LoadUploadOptionsAsync()
     {
-        if (Busy) return;
+        if (!Current || uploadOptionsError?.IsCoolingDown == true) return;
+        uploadOptionsError = null;
+        try
+        {
+            var options = await Api.DocumentUploadOptionsAsync(lifetime.Token);
+            if (Current) uploadOptions = options;
+        }
+        catch (ApiException error) { if (Current) uploadOptionsError = error; }
+        catch (OperationCanceledException) { }
+    }
+    private void SelectFiles(InputFileChangeEventArgs args, bool folder)
+    {
+        if (!Current || Busy || uploadOptions is null) return;
         notice = null;
-        if (args.FileCount > UploadBatch.MaximumFiles) batch.RejectTooMany();
-        else batch.Select(args.GetMultipleFiles(UploadBatch.MaximumFiles));
+        // Reset the other picker to reflect that either selection replaces the queued batch.
+        if (folder) filePickerVersion++;
+        else folderPickerVersion++;
+        batch.Select(args.GetMultipleFiles(args.FileCount), uploadOptions.MaximumFiles);
     }
     private async Task Upload()
     {

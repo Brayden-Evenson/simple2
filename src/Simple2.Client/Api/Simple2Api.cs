@@ -81,6 +81,8 @@ public sealed class Simple2Api(HttpClient http) : IDisposable
     public Task<ChatExchangeDto> SendMessageAsync(Guid id, SendMessageRequest request, CancellationToken ct = default) =>
         RequestAsync<ChatExchangeDto>(HttpMethod.Post, $"api/conversations/{id:D}/messages", JsonContent.Create(request), true, cancellationToken: ct);
 
+    public Task<DocumentUploadOptionsDto> DocumentUploadOptionsAsync(CancellationToken ct = default) =>
+        RequestAsync<DocumentUploadOptionsDto>(HttpMethod.Get, "api/admin/documents/upload-options", isProtected: true, cancellationToken: ct);
     public Task<Page<DocumentDto>> DocumentsAsync(int offset = 0, CancellationToken ct = default) =>
         RequestAsync<Page<DocumentDto>>(HttpMethod.Get, $"api/admin/documents?offset={offset}&limit={PublicLimits.DefaultPageSize}", isProtected: true, cancellationToken: ct);
     public Task DeleteDocumentAsync(Guid id, CancellationToken ct = default) =>

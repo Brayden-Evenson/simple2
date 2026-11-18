@@ -49,6 +49,7 @@ The familiar settings are retained:
 | `CHATBOT_MODEL` | OpenRouter model ID; default `openai/gpt-4o-mini`. Set your chosen model explicitly. |
 | `EMBEDDING_MODEL` | OpenRouter model ID; default `openai/text-embedding-3-small`. |
 | `RAG_SOURCE_COUNT` | Default `5`, range 1–100. Existing valid values, including 50, are supported. |
+| `DOCUMENT_UPLOAD_FILE_LIMIT` | Optional positive integer: maximum files per selection in Admin → Documents, including subfolders. Unset or blank means unlimited. Restart the server after changing it. |
 | `DATA_DIRECTORY` | Private directory, default `data`; database is `simple2.db`. |
 | `DEFAULT_WHITELISTED_USER_EMAILS` | Comma-separated initial Regular grants; default empty. |
 | `DEFAULT_WHITELISTED_ADMIN_EMAILS` | Comma-separated initial Admin grants; default empty. |
@@ -87,6 +88,8 @@ All private directories must be outside both server and client `wwwroot`. Put cu
 Successful chat responses mean the question, answer, UTC timestamps, source excerpts, and version are already committed together. Failed/timed-out/cancelled sends before commit save neither half. A stable `clientRequestId` recovers a committed response without another model call; stale tabs must reload. Only the last 12 saved messages are sent as context, each clipped to 8,000 characters.
 
 Document indexing sends extracted text to OpenRouter embeddings. Questions are embedded; retrieved passages and recent history are sent to OpenRouter chat completions. These requests have provider cost and are subject to the provider/model's data policies. **Data already sent cannot be recalled by revoking access.** No credentials/model requests run in the browser. No streaming or background saves.
+
+In **Admin → Documents**, choose individual files or choose a folder in a browser that supports folder selection. The queue includes files in subfolders, but documents are indexed by filename, not folder path. The optional selection limit counts all files returned by the picker, including unsupported files. Files are uploaded individually; per-file limits and upload throttling still apply.
 
 Uploads support TXT/Markdown (UTF-8 or BOM-detected Unicode), DOC, DOCX, and text-based PDF. Limits: **10,000,000 bytes/file**, 250,000 extracted characters, name 1–120 characters; questions 1–4,000 characters. DOCX ZIP expansion/XML are bounded and external entities prohibited. DOC/PDF parsers run in short-lived extraction subprocesses with a 30-second deadline, GC heap cap, and working-set monitoring; no credentials are passed. This is bounded parsing, not a general OS sandbox or job system. No Office/macros/external programs are executed. Encrypted, corrupt, image-only, oversized, and unsupported files are rejected. Originals use private random temporary paths when necessary and are cleaned in `finally`; only text chunks and vectors are retained normally. After an unclean termination, remove abandoned private `DATA_DIRECTORY/tmp` contents with the host fully stopped.
 

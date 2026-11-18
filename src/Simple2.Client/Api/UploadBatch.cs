@@ -5,7 +5,6 @@ namespace Simple2.Client.Api;
 
 public sealed class UploadBatch
 {
-    public const int MaximumFiles = 20;
     private readonly List<UploadSelection> items = [];
     public IReadOnlyList<UploadSelection> Items => items;
     public bool Running { get; private set; }
@@ -14,19 +13,16 @@ public sealed class UploadBatch
     public bool CanRun => !Running && Error?.IsCoolingDown != true && items.Any(x => !x.Uploaded && !x.Invalid);
     public event Action? Changed;
 
-    public void RejectTooMany()
+    public void Select(IReadOnlyList<IBrowserFile> files, int? maximumFiles = null)
     {
         if (Running) return;
-        items.Clear();
-        Error = ApiException.Validation("file", $"Choose at most {MaximumFiles} files at a time.");
-    }
-
-    public void Select(IReadOnlyList<IBrowserFile> files)
-    {
-        if (Running) return;
-        if (files.Count > MaximumFiles) { RejectTooMany(); return; }
         items.Clear();
         Error = null;
+        if (maximumFiles is { } limit && files.Count > limit)
+        {
+            Error = ApiException.Validation("file", $"Choose at most {limit} files at a time.");
+            return;
+        }
         foreach (var file in files)
         {
             var error = file.Size is <= 0 or > PublicLimits.MaximumFileBytes

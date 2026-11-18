@@ -62,6 +62,7 @@ internal sealed class StubHttpHandler : HttpMessageHandler
         if (captured.Path is "/api/auth/register" or "/api/auth/resend-verification") return Json(new StatusDto("Generic confirmation instructions."), HttpStatusCode.Accepted);
         if (captured.Path == "/api/auth/logout") { CurrentSession = new(null); return Empty(); }
         if (captured.Path == "/api/auth/confirm-email") return Empty();
+        if (captured.Path == "/api/admin/documents/upload-options" && captured.Method == "GET") return Json(new DocumentUploadOptionsDto(null));
         if (captured.Path == "/api/admin/documents" && captured.Method == "GET") return Json(Page(Documents, captured));
         if (captured.Path == "/api/admin/access" && captured.Method == "GET") return Json(Page(Grants, captured));
         if (captured.Path == "/api/conversations" && captured.Method == "GET") return Json(Page(Conversations, captured));

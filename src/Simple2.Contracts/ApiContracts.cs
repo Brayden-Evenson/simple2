@@ -42,6 +42,7 @@ public sealed record StatusDto(string Message);
 public sealed record CsrfDto(string RequestToken);
 public sealed record Page<T>(IReadOnlyList<T> Items, int Total, int Offset, int Limit);
 public sealed record DocumentDto(Guid Id, string Name, DateTimeOffset AddedAt, int Characters, int Chunks);
+public sealed record DocumentUploadOptionsDto(int? MaximumFiles);
 public sealed record AccessGrantDto(Guid Id, string Email, Role Role, bool Registered, bool EmailConfirmed);
 public sealed record ConversationDto(Guid Id, string Title, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, int Version);
 public sealed record SourceDto(int Number, Guid DocumentId, string DocumentName, string Excerpt);

@@ -29,7 +29,7 @@ internal sealed class BrowserTestHost : IAsyncDisposable
         }
     }
 
-    private BrowserTestHost(bool live)
+    private BrowserTestHost(bool live, int? documentUploadFileLimit)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -43,15 +43,16 @@ internal sealed class BrowserTestHost : IAsyncDisposable
             ["DEFAULT_WHITELISTED_ADMIN_EMAILS"] = "admin@example.test,seed-admin@example.test",
             ["DEFAULT_WHITELISTED_USER_EMAILS"] = "reader@example.test,other@example.test",
             ["OPENROUTER_API_KEY"] = "", ["CHATBOT_MODEL"] = "browser-empty-corpus", ["EMBEDDING_MODEL"] = "browser-empty-corpus",
+            ["DOCUMENT_UPLOAD_FILE_LIMIT"] = documentUploadFileLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
             ["Logging__LogLevel__Default"] = "Warning"
         };
         if (live)
             foreach (var pair in ProviderSettings()) settings[pair.Key] = pair.Value;
     }
 
-    public static async Task<BrowserTestHost> StartAsync(bool live = false)
+    public static async Task<BrowserTestHost> StartAsync(bool live = false, int? documentUploadFileLimit = null)
     {
-        var host = new BrowserTestHost(live);
+        var host = new BrowserTestHost(live, documentUploadFileLimit);
         try
         {
             if (host.publishedDirectory is null) await Build.Value;

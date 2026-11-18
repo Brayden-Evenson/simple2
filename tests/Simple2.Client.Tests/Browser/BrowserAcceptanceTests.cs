@@ -11,6 +11,42 @@ public sealed class BrowserAcceptanceTests
 {
     [BrowserFact]
     [Trait("Category", "Browser")]
+    public async Task Folder_picker_includes_nested_files_and_enforces_the_configured_count()
+    {
+        await using var host = await BrowserTestHost.StartAsync(documentUploadFileLimit: 2);
+        await using var context = await host.ContextAsync();
+        var page = await context.NewPageAsync();
+        await host.ActiveAccountAsync(page, "admin@example.test");
+        await page.GotoAsync("/admin");
+
+        var folder = Path.Combine(host.Directory, "folder-selection");
+        var nested = Path.Combine(folder, "nested");
+        Directory.CreateDirectory(nested);
+        await File.WriteAllTextAsync(Path.Combine(folder, "root.txt"), "Root test document.");
+        await File.WriteAllTextAsync(Path.Combine(nested, "nested.txt"), "Nested test document.");
+        var unsupported = Path.Combine(nested, "extra.png");
+        await File.WriteAllTextAsync(unsupported, "Unsupported test file.");
+
+        var picker = page.GetByLabel("Choose a folder", new() { Exact = true });
+        await Assertions.Expect(picker).ToBeEnabledAsync();
+        var index = page.GetByRole(AriaRole.Button, new() { Name = "Index selected files", Exact = true });
+        await picker.SetInputFilesAsync(folder);
+        await Assertions.Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("Choose at most 2 files at a time.");
+        await Assertions.Expect(index).ToBeDisabledAsync();
+
+        File.Delete(unsupported);
+        await picker.SetInputFilesAsync(folder);
+        var selection = page.Locator(".upload-results");
+        await Assertions.Expect(selection.Locator("li")).ToHaveCountAsync(2);
+        await Assertions.Expect(selection).ToContainTextAsync("root.txt");
+        await Assertions.Expect(selection).ToContainTextAsync("nested.txt");
+        await index.ClickAsync();
+        // This host deliberately has no model provider: both real file requests get far enough to use it.
+        await Assertions.Expect(selection.Locator("li").Filter(new() { HasTextString = "not configured" })).ToHaveCountAsync(2);
+    }
+
+    [BrowserFact]
+    [Trait("Category", "Browser")]
     public async Task Browser_cookies_csrf_pending_access_private_history_retries_revocation_restart_and_keyboard_mobile()
     {
         await using var host = await BrowserTestHost.StartAsync();

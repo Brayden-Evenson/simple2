@@ -37,6 +37,7 @@ public sealed class AccessMatrixTests
                 new Endpoint(HttpMethod.Post, $"/api/conversations/{missing}/messages", new SendMessageRequest("question", Guid.NewGuid(), 0), false, HttpStatusCode.NotFound),
                 new Endpoint(HttpMethod.Delete, $"/api/conversations/{missing}", null, false, HttpStatusCode.NotFound),
                 new Endpoint(HttpMethod.Get, "/api/admin/documents", null, true, HttpStatusCode.OK),
+                new Endpoint(HttpMethod.Get, "/api/admin/documents/upload-options", null, true, HttpStatusCode.OK),
                 new Endpoint(HttpMethod.Get, $"/api/admin/documents/{missing}", null, true, HttpStatusCode.NotFound),
                 new Endpoint(HttpMethod.Post, "/api/admin/documents", new CreateDocumentRequest("Fixture", "Structural matrix test text."), true, HttpStatusCode.Created),
                 new Endpoint(HttpMethod.Post, "/api/admin/documents/file", null, true, HttpStatusCode.BadRequest),

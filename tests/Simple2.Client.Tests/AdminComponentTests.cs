@@ -13,9 +13,6 @@ public sealed class AdminComponentTests
     public async Task Upload_limits_and_extensions_are_validated_before_opening_a_stream()
     {
         var batch = new UploadBatch();
-        batch.Select(Enumerable.Range(0, 21).Select(x => new TestBrowserFile($"{x}.txt", "text")).ToArray());
-        Assert.Empty(batch.Items);
-        Assert.Equal("validation_failed", batch.Error!.Code);
         batch.Select([new TestBrowserFile("too-big.txt", "text", PublicLimits.MaximumFileBytes + 1), new TestBrowserFile("image.png", "text"), new TestBrowserFile("valid.MD", "text")]);
         Assert.Equal(2, batch.Items.Count(x => x.Invalid));
         var uploads = 0;
@@ -26,6 +23,22 @@ public sealed class AdminComponentTests
         }, default);
         Assert.Equal(1, uploads);
         Assert.True(batch.Items[^1].Uploaded);
+    }
+
+    [Fact]
+    public void File_count_limit_rejects_the_entire_selection_and_defaults_to_unlimited()
+    {
+        var batch = new UploadBatch();
+        var files = Enumerable.Range(0, 25).Select(x => new TestBrowserFile($"{x}.txt", "text")).ToArray();
+        batch.Select(files, maximumFiles: 25);
+        Assert.Equal(25, batch.Items.Count);
+        batch.Select(files, maximumFiles: 24);
+        Assert.Empty(batch.Items);
+        Assert.False(batch.CanRun);
+        Assert.Equal("validation_failed", batch.Error!.Code);
+        batch.Select(files);
+        Assert.Equal(25, batch.Items.Count);
+        Assert.Null(batch.Error);
     }
 
     [Fact]
