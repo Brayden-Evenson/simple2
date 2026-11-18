@@ -1,0 +1,36 @@
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.env
+.env.*
+!.env.example
+# Anchor this: src/Simple2.Server/Data contains application source.
+/data/
+**/tmp/
+**/keys/
+**/mail/
+**/corpus/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.eml
+*.user
+TestResults/
+.artifacts/
+coverage/
+
+# This workspace's parent ignores all JSON and data/ (case-insensitively on Windows).
+# Preserve required non-secret configuration and EF source without exposing private data.
+!/global.json
+!/.config/
+!/.config/dotnet-tools.json
+!/src/Simple2.Server/Properties/
+!/src/Simple2.Server/Properties/launchSettings.json
+!/src/Simple2.Server/Data/
+/src/Simple2.Server/Data/*
+!/src/Simple2.Server/Data/*.cs
+!/src/Simple2.Server/Data/Migrations/
+/src/Simple2.Server/Data/Migrations/*
+!/src/Simple2.Server/Data/Migrations/*.cs
